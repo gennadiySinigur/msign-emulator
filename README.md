@@ -14,13 +14,14 @@ Early development. What works today:
 - the SOAP operations `PostSignRequest`, `GetSignResponse` and `VerifySignatures`, with WSDL
 - the documented fault codes: `AuthenticationFailed`, `AuthorizationFailed`, `InvalidParameter`, `RequestNotFound`
 - client identification by certificate serial number, as in MSign
+- a signing page in Romanian, Russian and English, with an emulated phone for the mobile signature
+- the return to the application and all four statuses
 
 What does not work yet:
 
-- there is no signing page, so every request stays `Pending`
-- no signatures are created
+- **Signatures are stubs.** For a hash the "signature" is a small XML marker, for a PDF it is the unchanged document.
+  The signer's certificate is a real X.509 test certificate.
 - `VerifySignatures` always answers that the signature is not valid
-- requests are kept in memory and lost on restart
 
 ## Run
 
@@ -31,7 +32,8 @@ dotnet run --project src/MSignEmulator
 ```
 
 The service listens on `https://localhost:8443/MSign.svc`, and the WSDL is at
-`https://localhost:8443/MSign.svc?singleWsdl`. The first start creates these files in `src/MSignEmulator/data/certs`:
+`https://localhost:8443/MSign.svc?singleWsdl`. The signing page is on a separate port, `8444`, so that browsers are
+not asked for a client certificate. The first start creates these files in `src/MSignEmulator/data/certs`:
 
 | File | Purpose |
 |------|---------|
@@ -52,11 +54,27 @@ client only the settings change:
   "Certificate": { "Path": "certs/demo-system.pfx", "Password": "demo" },
   "MSignSoap": {
     "ApiAddress": "https://localhost:8443/MSign.svc",
-    "FrontendAddress": "https://localhost:8443",
+    "FrontendAddress": "https://127.0.0.1:8444",
     "ServiceRootUrl": "https://localhost:5001"
   }
 }
 ```
+
+Use `127.0.0.1` in `FrontendAddress` when your application runs on `localhost`. MSign returns the user with a POST from
+another site, and browsers do not attach `SameSite=Lax` cookies to it. Between two ports of `localhost` they do, so an
+application that loses its session with the real MSign would seem to work.
+
+## Sign
+
+`PostSignRequest` returns a request ID. Send the browser to `https://127.0.0.1:8444/{requestID}` with `ReturnUrl` and,
+optionally, `RelayState`, `lang`, `Instrument` and `MSISDN`, by GET or POST. The page offers:
+
+- **Mobile signature.** Enter an IDNP and a phone number, compare the code, and type the PIN `1234` on the emulated phone.
+  Nothing is sent to a real phone. Three wrong PINs fail the request.
+- **Quick signature.** Choose a test person and sign with one click.
+- **Other outcomes.** Refuse, or mark the request as expired.
+
+If the request has an `ExpectedSigner` and somebody else signs, it fails.
 
 ## Settings
 
@@ -64,11 +82,15 @@ Set them in `appsettings.json`, or as environment variables such as `Emulator__P
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
-| `Emulator:Port` | `8443` | HTTPS port |
-| `Emulator:DataPath` | `data` | Folder for the generated certificates |
+| `Emulator:Port` | `8443` | HTTPS port of the SOAP service |
+| `Emulator:WebPort` | `8444` | HTTPS port of the signing page |
+| `Emulator:DataPath` | `data` | Folder for the generated certificates and the SQLite database |
 | `Emulator:ServerNames` | empty | Extra host names or IP addresses for the server certificate |
 | `Emulator:MaxMessageBytes` | 150 MB | Largest SOAP message |
 | `Emulator:Systems` | empty | More client systems, each with a `Name` and a `CertificateSerial` |
+| `Emulator:Persons` | two people | Test signers, each with a `Name` and an `Idnp` |
+| `Emulator:MobilePin` | `1234` | PIN that the emulated phone accepts |
+| `Emulator:RequestLifetimeMinutes` | `60` | Time until a pending request expires. The value in MSign is not documented. |
 
 The emulator does not check who issued a client certificate, only that its serial number is registered.
 Do not expose it to the internet.
@@ -81,6 +103,9 @@ The public documentation is silent or contradictory in places. The emulator then
   The emulator accepts 20, 32, 48 and 64 bytes and logs a warning for SHA-1.
 - **Missing elements.** A required element that is absent from the XML gives a generic `DeserializationFailed` fault,
   while an empty or invalid one gives `InvalidParameter`. What MSign does in the first case is not documented.
+- **Expired requests.** The documentation describes the return to the application only for `Success` and `Failure`,
+  so the page of an expired request does not return.
+- **Several documents.** A mobile signature is confirmed once for the whole request. MSign can ask for each document.
 - **Fault messages.** Codes follow the documentation, but the exact texts may differ.
 
 ## Sources
@@ -91,7 +116,11 @@ official client.
 
 ## Test
 
+The signing page is tested in Chromium, which has to be installed once:
+
 ```shell
+dotnet build
+pwsh tests/MSignEmulator.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
 dotnet test
 ```
 

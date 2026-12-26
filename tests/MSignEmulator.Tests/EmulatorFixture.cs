@@ -3,6 +3,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.ServiceModel.Security;
 using Egov.Integrations.MSign.Soap;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using MSignEmulator;
 using MSignEmulator.Certificates;
@@ -19,7 +20,10 @@ public sealed class EmulatorFixture : IAsyncLifetime
     private WebApplication _app = null!;
     private X509Certificate2 _ca = null!;
 
+    public string[] ExtraArguments { get; init; } = [];
+    public string DatabasePath => Path.Combine(_dataPath, "msign-emulator.db");
     public Uri Address { get; private set; } = null!;
+    public Uri WebAddress { get; private set; } = null!;
     public X509Certificate2 DemoSystem { get; private set; } = null!;
     public X509Certificate2 OtherSystem { get; } = SelfSigned("other-system");
     public X509Certificate2 UnknownSystem { get; } = SelfSigned("unknown-system");
@@ -29,12 +33,15 @@ public sealed class EmulatorFixture : IAsyncLifetime
         _app = EmulatorHost.Create(
         [
             "--Emulator:Port=0",
+            "--Emulator:WebPort=0",
             $"--Emulator:DataPath={_dataPath}",
             "--Emulator:Systems:0:Name=other-system",
             $"--Emulator:Systems:0:CertificateSerial={OtherSystem.SerialNumber}",
+            .. ExtraArguments,
         ]);
         await _app.StartAsync();
-        Address = new UriBuilder("https", "localhost", new Uri(_app.Urls.First().Replace("[::]", "localhost")).Port).Uri;
+        Address = LocalAddress(_app.Urls.First());
+        WebAddress = LocalAddress(_app.Urls.Last());
 
         // Read the files a real user would copy into their application.
         var certs = Path.Combine(_dataPath, "certs");
@@ -49,7 +56,7 @@ public sealed class EmulatorFixture : IAsyncLifetime
         services.AddMSignSoapClient(options =>
         {
             options.ApiAddress = new Uri(Address, "MSign.svc");
-            options.FrontendAddress = Address;
+            options.FrontendAddress = WebAddress;
             options.ServiceRootUrl = new Uri("https://localhost:5001");
             options.SystemCertificate = certificate ?? DemoSystem;
         });
@@ -73,9 +80,22 @@ public sealed class EmulatorFixture : IAsyncLifetime
         },
     }) { BaseAddress = Address };
 
+    /// <summary>Stops the emulator and starts it again with the same data. Ports change.</summary>
+    public async Task RestartAsync(Action? whileStopped = null)
+    {
+        await _app.DisposeAsync();
+        SqliteConnection.ClearAllPools();
+        whileStopped?.Invoke();
+        await InitializeAsync();
+    }
+
+    private static Uri LocalAddress(string url) =>
+        new UriBuilder("https", "localhost", new Uri(url.Replace("[::]", "localhost")).Port).Uri;
+
     public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
+        SqliteConnection.ClearAllPools(); // Windows cannot delete a file that is still open
         Directory.Delete(_dataPath, recursive: true);
     }
 

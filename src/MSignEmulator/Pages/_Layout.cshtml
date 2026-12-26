@@ -1,0 +1,65 @@
+@model PageBase
+<!DOCTYPE html>
+<html lang="@Model.T.Language">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>@ViewData["Title"] · msign-emulator</title>
+    <link rel="icon" href="data:,">
+    @await RenderSectionAsync("Head", required: false)
+    <style>
+        :root { color-scheme: light dark;
+            --page: light-dark(#f4f3f0, #191a1c); --card: light-dark(#fff, #232528); --text: light-dark(#1f2326, #eceae6);
+            --muted: light-dark(#5d6468, #a5abaf); --line: light-dark(#d9d7d1, #3b3f43);
+            --accent: light-dark(#0b6b57, #58c4a8); --on-accent: light-dark(#fff, #0d211c);
+            --error: light-dark(#a92b1f, #ff9c90); --warn: light-dark(#ffe9b3, #4c3c10); }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+        .banner { background: var(--warn); padding: 8px 16px; text-align: center; font-size: 14px; }
+        header, main { max-width: 860px; margin: 0 auto; padding: 16px; }
+        header { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+        nav { display: flex; }
+        nav a { color: var(--muted); padding: 8px 10px; text-decoration: none; }
+        nav a[aria-current] { color: var(--text); font-weight: 600; }
+        h1 { font-size: 26px; line-height: 1.25; margin: 0 0 8px; }
+        h2 { font-size: 18px; margin: 0 0 12px; }
+        .muted { color: var(--muted); font-size: 14px; }
+        p { margin: 0 0 12px; }
+        dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0 24px; }
+        dt { color: var(--muted); }
+        dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+        dd code { display: block; }
+        dd ul { margin: 0; padding: 0; list-style: none; }
+        code { font-size: 13px; }
+        .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; align-items: start; }
+        .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 20px; }
+        label { display: block; font-size: 14px; margin-bottom: 4px; }
+        input, select { width: 100%; min-height: 44px; padding: 8px 12px; margin-bottom: 14px; font: inherit; color: inherit;
+            background: var(--page); border: 1px solid var(--muted); border-radius: 8px; }
+        button { min-height: 44px; padding: 8px 18px; font: inherit; font-weight: 600; border-radius: 8px; cursor: pointer;
+            color: var(--text); background: transparent; border: 1px solid var(--muted); }
+        button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+        :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+        .row { display: flex; flex-wrap: wrap; gap: 10px; }
+        .others { margin-top: 24px; }
+        .error { color: var(--error); font-weight: 600; }
+        .code { font-size: 40px; font-weight: 700; letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+        .phone { max-width: 300px; border: 8px solid var(--text); border-radius: 30px; padding: 24px 18px; background: var(--card); }
+        .phone .code { font-size: 26px; }
+        @@media (max-width: 480px) { dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: 10px; } }
+    </style>
+</head>
+<body>
+    <div class="banner">@Model.T.Banner</div>
+    <header>
+        <strong>msign-emulator</strong>
+        <nav aria-label="Language">
+            @foreach (var other in Texts.All)
+            {
+                <a href="?lang=@other.Language" lang="@other.Language" aria-current="@(other == Model.T ? "true" : null)">@other.Language.ToUpperInvariant()</a>
+            }
+        </nav>
+    </header>
+    <main>@RenderBody()</main>
+</body>
+</html>
