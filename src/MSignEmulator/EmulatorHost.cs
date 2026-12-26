@@ -2,9 +2,13 @@ using CoreWCF;
 using CoreWCF.Channels;
 using CoreWCF.Configuration;
 using CoreWCF.Description;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
+using Microsoft.EntityFrameworkCore;
 using MSignEmulator.Certificates;
 using MSignEmulator.Contracts;
+using MSignEmulator.Data;
+using MSignEmulator.Pages;
 using MSignEmulator.Signing;
 
 namespace MSignEmulator;
@@ -13,7 +17,12 @@ public static class EmulatorHost
 {
     public static WebApplication Create(string[] args)
     {
-        var builder = WebApplication.CreateBuilder(args);
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            Args = args,
+            // Razor Pages are looked up in this assembly, which is not the entry assembly in tests.
+            ApplicationName = typeof(EmulatorHost).Assembly.GetName().Name,
+        });
         var options = builder.Configuration.GetSection(EmulatorOptions.Section).Get<EmulatorOptions>() ?? new();
         var certificates = CertificateFiles.LoadOrCreate(options.DataPath, options.ServerNames);
 
@@ -28,6 +37,7 @@ public static class EmulatorHost
                 https.ClientCertificateMode = ClientCertificateMode.AllowCertificate;
                 https.AllowAnyClientCertificate();
             }));
+            kestrel.ListenAnyIP(options.WebPort, listen => listen.UseHttps(certificates.Server));
         });
 
         builder.Services.AddServiceModelServices().AddServiceModelMetadata();
@@ -39,14 +49,30 @@ public static class EmulatorHost
             new ClientSystem("demo-system", certificates.Demo.SerialNumber),
             .. options.Systems.Select(s => new ClientSystem(s.Name, s.CertificateSerial)),
         ]));
+        builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(certificates);
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddDbContextFactory<EmulatorDb>(db =>
+            db.UseSqlite($"Data Source={Path.Combine(options.DataPath, "msign-emulator.db")}"));
+        builder.Services.AddSingleton<TestPersons>();
+        builder.Services.AddSingleton<SignatureStub>();
         builder.Services.AddSingleton<SignRequestStore>();
+        builder.Services.AddDataProtection()
+            .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataPath, "keys")));
+        builder.Services.AddRazorPages();
         builder.Services.AddTransient<MSignService>();
 
         var app = builder.Build();
+        app.Services.GetRequiredService<TestPersons>(); // reports wrong settings at start
+        using (var db = app.Services.GetRequiredService<IDbContextFactory<EmulatorDb>>().CreateDbContext())
+            db.Prepare(app.Logger);
+
         app.UseServiceModel(services => services
             .AddService<MSignService>()
             .AddServiceEndpoint<MSignService, IMSign>(CreateBinding(options.MaxMessageBytes), "/MSign.svc"));
         app.Services.GetRequiredService<ServiceMetadataBehavior>().HttpsGetEnabled = true;
+        app.MapSigningEntry();
+        app.MapRazorPages();
         return app;
     }
 

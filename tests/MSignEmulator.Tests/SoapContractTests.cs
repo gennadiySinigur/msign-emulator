@@ -184,7 +184,7 @@ public sealed class SoapContractTests(EmulatorFixture emulator)
             (string)wsdl.Descendants(soap + "address").Single().Attribute("location")!);
     }
 
-    private static SignRequest HashRequest() => new()
+    internal static SignRequest HashRequest() => new()
     {
         ContentType = ContentType.Hash,
         ShortContentDescription = "Test",

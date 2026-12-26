@@ -1,0 +1,5 @@
+@page "/problem/{kind:regex(^(notfound|returnurl)$)}"
+@model ProblemModel
+@{ ViewData["Title"] = Model.IsNotFound ? Model.T.NotFound : Model.T.BadReturnUrl; }
+<h1>@ViewData["Title"]</h1>
+<p>@(Model.IsNotFound ? Model.T.NotFoundHint : Model.T.BadReturnUrlHint)</p>

@@ -1,0 +1,92 @@
+@page "/{id:length(32)}/sign"
+@model SignModel
+@{
+    var t = Model.T;
+    var request = Model.Data;
+    ViewData["Title"] = t.SignTitle;
+}
+@section Head { <meta http-equiv="refresh" content="@Model.SecondsLeft;url=/@Model.Data.Id/sign"> }
+
+<h1>@request.ShortDescription</h1>
+@if (request.Description is not null) { <p>@request.Description</p> }
+<dl>
+    <dt>@t.RequestedBy</dt><dd>@request.ClientSystem</dd>
+    @if (request.SignatureReason is not null) { <dt>@t.Reason</dt><dd>@request.SignatureReason</dd> }
+    @if (request.ExpectedSignerId is not null)
+    {
+        <dt>@t.ExpectedSigner</dt>
+        <dd>@request.ExpectedSignerId@(request.DelegatorType != DelegatorType.None ? $", {t.OnBehalfOf} {request.DelegatorId}" : "")</dd>
+    }
+    <dt>@t.Documents</dt>
+    <dd><ul>
+        @foreach (var (document, i) in Model.Documents.Select((d, i) => (d, i)))
+        {
+            <li>
+                @(document.Name ?? $"{t.Document} {i + 1}")
+                @if (document.Hash is not null) { <code>@Convert.ToHexStringLower(document.Hash)</code> }
+                else { <span class="muted">PDF, @Math.Max(1, document.Size / 1024) KB</span> }
+            </li>
+        }
+    </ul></dd>
+</dl>
+
+@if (request.VerificationCode is null)
+{
+    <div class="cards">
+        @if (request.Instrument is null or "mobile")
+        {
+            <form class="card" method="post" asp-page-handler="Mobile">
+                <h2>@t.MobileTitle</h2>
+                @if (Model.MobileError is not null) { <p class="error" role="alert">@Model.MobileError</p> }
+                <label for="idnp">IDNP</label>
+                <input id="idnp" name="idnp" inputmode="numeric" maxlength="13" autocomplete="off" required value="@Model.MobileIdnp">
+                <label for="phone">@t.Phone</label>
+                <input id="phone" name="phone" type="tel" autocomplete="off" required value="@Model.MobilePhone">
+                <button class="main">@t.Continue</button>
+            </form>
+        }
+        <form class="card" method="post" asp-page-handler="Sign">
+            <h2>@t.QuickTitle</h2>
+            <label for="person">@t.Signer</label>
+            <select id="person" name="idnp">
+                @foreach (var person in Model.Persons) { <option value="@person.Idnp">@person.Name, @person.Idnp</option> }
+            </select>
+            <button class="main">@t.Sign</button>
+        </form>
+    </div>
+}
+else
+{
+    <div class="cards">
+        <section class="card">
+            <h2>@t.CodeTitle</h2>
+            <p class="code" id="code">@request.VerificationCode</p>
+            <p>@t.CodeHint</p>
+            <form method="post" asp-page-handler="Back"><button>@t.Back</button></form>
+        </section>
+        <section class="phone" aria-labelledby="phone-title">
+            <h2 id="phone-title">@t.PhoneTitle</h2>
+            <p class="muted">@request.Msisdn</p>
+            <p>@request.ShortDescription</p>
+            <p>@t.PhoneQuestion <span class="code">@request.VerificationCode</span></p>
+            <form method="post" asp-page-handler="Confirm">
+                @if (Model.MobileError is not null) { <p class="error" role="alert">@Model.MobileError</p> }
+                <label for="pin">@t.Pin</label>
+                <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" required aria-describedby="pin-hint">
+                <p class="muted" id="pin-hint">@t.PinHint @Model.MobilePin</p>
+                <div class="row">
+                    <button class="main">@t.Accept</button>
+                    <button asp-page-handler="Refuse" formnovalidate>@t.Decline</button>
+                </div>
+            </form>
+        </section>
+    </div>
+}
+
+<section class="others">
+    <h2>@t.OtherOutcomes</h2>
+    <form method="post" class="row">
+        <button asp-page-handler="Refuse">@t.Refuse</button>
+        <button asp-page-handler="Expire">@t.Expire</button>
+    </form>
+</section>

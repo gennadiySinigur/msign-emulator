@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using MSignEmulator.Signing;
 
 namespace MSignEmulator.Certificates;
 
@@ -12,6 +13,9 @@ public sealed class CertificateFiles
 {
     public const string DemoPassword = "demo";
 
+    private readonly Lock _issuing = new();
+
+    public required X509Certificate2 Ca { get; init; }
     public required X509Certificate2 Server { get; init; }
     public required X509Certificate2 Demo { get; init; }
 
@@ -21,15 +25,27 @@ public sealed class CertificateFiles
         Directory.CreateDirectory(directory);
 
         var caPath = Path.Combine(directory, "ca.pfx");
-        using var ca = Load(caPath) ?? Save(CreateCa(), caPath);
+        var ca = Load(caPath) ?? Save(CreateCa(), caPath);
         File.WriteAllText(Path.Combine(directory, "ca.crt"), ca.ExportCertificatePem());
 
         var demoPath = Path.Combine(directory, "demo-system.pfx");
-        var demo = Load(demoPath) ?? Save(Issue(ca, "msign-emulator demo system", ClientAuth, []), demoPath);
+        var demo = Load(demoPath) ?? Save(Issue(ca, new("CN=msign-emulator demo system"), ClientAuth, []), demoPath);
 
         // Not stored: the names can change between starts, and clients trust the CA, not this certificate.
-        using var server = Issue(ca, "localhost", ServerAuth, ["localhost", "127.0.0.1", "::1", .. serverNames]);
-        return new CertificateFiles { Server = Reload(server), Demo = demo };
+        using var server = Issue(ca, new("CN=localhost"), ServerAuth, ["localhost", "127.0.0.1", "::1", .. serverNames]);
+        return new CertificateFiles { Ca = ca, Server = Reload(server), Demo = demo };
+    }
+
+    /// <summary>
+    /// Issues a certificate for a fictional signer. The person's IDNP goes into the subject's serialNumber,
+    /// with the prefix given as an example in the MSign provider specification.
+    /// </summary>
+    public X509Certificate2 IssueSigner(Person person)
+    {
+        var subject = new X500DistinguishedNameBuilder();
+        subject.AddCommonName($"{person.Name} (msign-emulator TEST)");
+        subject.Add("2.5.4.5", $"PNOMD-{person.Idnp}", System.Formats.Asn1.UniversalTagNumber.PrintableString);
+        lock (_issuing) return Issue(Ca, subject.Build(), null, []);
     }
 
     private const string ServerAuth = "1.3.6.1.5.5.7.3.1";
@@ -48,15 +64,17 @@ public sealed class CertificateFiles
     }
 
     private static X509Certificate2 Issue(
-        X509Certificate2 ca, string commonName, string usage, IReadOnlyCollection<string> names)
+        X509Certificate2 ca, X500DistinguishedName subject, string? usage, IReadOnlyCollection<string> names)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest(
-            $"CN={commonName}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            subject, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        request.CertificateExtensions.Add(
-            new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
-        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(usage)], false));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature
+            | (usage is null ? X509KeyUsageFlags.NonRepudiation : X509KeyUsageFlags.KeyEncipherment), true));
+        if (usage is not null)
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(usage)], false));
         request.CertificateExtensions.Add(
             X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, true, false));
         if (names.Count > 0)

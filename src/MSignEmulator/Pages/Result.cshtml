@@ -1,0 +1,22 @@
+@page "/{id:length(32)}/result"
+@model ResultModel
+@{
+    var t = Model.T;
+    var success = Model.Data.Status == SignStatus.Success;
+    ViewData["Title"] = success ? t.Success : t.Failed;
+}
+<h1>@ViewData["Title"]</h1>
+@if (!success) { <p>@t.Outcome(Model.Data)</p> }
+@if (Model.Data.Status == SignStatus.Expired) { <p>@t.ExpiredHint</p> }
+else if (Model.ReturnUrl is null) { <p>@t.NoReturn</p> }
+else
+{
+    <p>@t.Returning</p>
+    <form id="callback" method="post" action="@Model.ReturnUrl" asp-antiforgery="false">
+        <input type="hidden" name="RequestID" value="@Model.Data.Id">
+        @if (Model.Data.RelayState is not null) { <input type="hidden" name="RelayState" value="@Model.Data.RelayState"> }
+        <button class="main">OK</button>
+    </form>
+    @* A failure waits for the person to read the reason, as the MSign test cases describe. *@
+    @if (success) { <script>document.getElementById("callback").submit();</script> }
+}

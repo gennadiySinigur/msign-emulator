@@ -8,7 +8,7 @@ namespace MSignEmulator;
 public sealed class MSignService(
     IHttpContextAccessor http, ClientSystems systems, SignRequestStore store, ILogger<MSignService> logger) : IMSign
 {
-    public string PostSignRequest(SignRequest request)
+    public async Task<string> PostSignRequest(SignRequest request)
     {
         var system = Authenticate("Unknown service consumer");
         RequestValidator.Validate(request);
@@ -16,22 +16,28 @@ public sealed class MSignService(
         if (request.ContentType == ContentType.Hash && request.Contents!.Any(c => c.Content!.Length == 20))
             logger.LogWarning("{System} sent a SHA-1 hash. The MSign provider specification no longer accepts SHA-1.", system.Name);
 
-        var stored = store.Add(system, request);
+        var id = await store.AddAsync(system, request);
         logger.LogInformation("{System} posted sign request {RequestId}: {Count} x {ContentType}",
-            system.Name, stored.Id, request.Contents!.Length, request.ContentType);
-        return stored.Id;
+            system.Name, id, request.Contents!.Length, request.ContentType);
+        return id;
     }
 
-    public SignResponse GetSignResponse(string requestID, string? language)
+    public async Task<SignResponse> GetSignResponse(string requestID, string? language)
     {
         var system = Authenticate("Unknown or unregistered system");
-        RequestValidator.Language(language);
+        var lang = RequestValidator.Language(language);
         if (string.IsNullOrWhiteSpace(requestID)) throw MSignFault.InvalidParameter("requestID is required");
 
-        var stored = store.Find(requestID) ?? throw MSignFault.RequestNotFound();
-        if (stored.Owner != system)
+        var stored = await store.FindAsync(requestID) ?? throw MSignFault.RequestNotFound();
+        if (stored.ClientCertificateSerial != system.CertificateSerial)
             throw MSignFault.AuthorizationFailed("This signature request was not initiated by this system");
-        return new SignResponse { Status = stored.Status };
+        
+        return new SignResponse
+        {
+            Status = stored.Status,
+            Message = Texts.For(lang).Outcome(stored),
+            Results = stored.Status == SignStatus.Success ? await store.GetResultsAsync(stored.Id) : null,
+        };
     }
 
     public VerificationResponse VerifySignatures(VerificationRequest request)

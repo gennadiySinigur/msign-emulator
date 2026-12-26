@@ -10,10 +10,10 @@ namespace MSignEmulator.Contracts;
 public interface IMSign
 {
     [OperationContract]
-    string PostSignRequest(SignRequest request);
+    Task<string> PostSignRequest(SignRequest request);
 
     [OperationContract]
-    SignResponse GetSignResponse(string requestID, string? language);
+    Task<SignResponse> GetSignResponse(string requestID, string? language);
 
     [OperationContract]
     VerificationResponse VerifySignatures(VerificationRequest request);

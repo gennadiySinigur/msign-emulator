@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -21,4 +20,8 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - run: dotnet test -c Release
+      - run: dotnet build -c Release
+      - name: Install the browser for the signing page tests
+        shell: pwsh
+        run: tests/MSignEmulator.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps --only-shell chromium
+      - run: dotnet test -c Release --no-build
