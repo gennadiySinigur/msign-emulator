@@ -7,9 +7,7 @@ a STISC certificate or access to the eGov staging environment.
 This project is not affiliated with the eGovernance Agency. Nothing it produces has legal value, and it does
 not replace the final check against the eGov staging environment.
 
-## Status
-
-Early development. What works today:
+## What it does
 
 - the SOAP operations `PostSignRequest`, `GetSignResponse` and `VerifySignatures`, with WSDL
 - the documented fault codes: `AuthenticationFailed`, `AuthorizationFailed`, `InvalidParameter`, `RequestNotFound`
@@ -25,19 +23,21 @@ Signatures are cryptographically real, but the certificates come from a test CA 
 
 For automated tests, requests can end without a browser: on command, by scenarios, or always in the same way.
 
-The Docker image and the NuGet package are not published yet, so build them from this repository.
-
 ## Run
 
-You need the [.NET 10 SDK](https://dotnet.microsoft.com/download).
-
 ```shell
-dotnet run --project src/MSignEmulator
+docker run -d --name msign-emulator -p 127.0.0.1:8443:8443 -p 127.0.0.1:8444:8444 -v msign-emulator:/data ghcr.io/gennadiysinigur/msign-emulator:0.1
+sleep 5
+docker cp msign-emulator:/data/certs certs
 ```
+
+The last command copies the certificates that your application needs, once the emulator has created them. The volume keeps them between containers.
+
+[Example applications](examples) in .NET and Node.js show the whole signing flow.
 
 The service listens on `https://localhost:8443/MSign.svc`, and the WSDL is at
 `https://localhost:8443/MSign.svc?singleWsdl`. The signing page is on a separate port, `8444`, so that browsers are
-not asked for a client certificate. The first start creates these files in `src/MSignEmulator/data/certs`:
+not asked for a client certificate. The first start creates these files:
 
 | File | Purpose |
 |------|---------|
@@ -48,14 +48,14 @@ not asked for a client certificate. The first start creates these files in `src/
 The CA is generated on your machine and is different for everyone. Trust it only on development machines,
 and prefer trusting it for one process. On Linux, for example, point `SSL_CERT_FILE` at a bundle that includes it.
 
-Or run it in Docker:
+To run from the source code, you need the [.NET 10 SDK](https://dotnet.microsoft.com/download):
 
 ```shell
-docker build -t msign-emulator .
-docker run -p 8443:8443 -p 8444:8444 -v msign-emulator:/data msign-emulator
+dotnet run --project src/MSignEmulator
 ```
 
-The certificates are in `/data/certs`. Without the volume they are new in every container.
+The certificates are then in `src/MSignEmulator/data/certs`. To build the image yourself, run
+`docker build -t msign-emulator .`
 
 ## Connect an application
 
@@ -120,10 +120,10 @@ If a browser opens a request that has already ended, it still returns to the app
 
 ### Testcontainers for .NET
 
-The `MSignEmulator.Testcontainers` project starts the image from a test:
+The `MSignEmulator.Testcontainers` project starts the image from a test. It is not on NuGet yet, so reference it from a copy of this repository:
 
 ```csharp
-await using var emulator = new MSignEmulatorBuilder("msign-emulator").Build();
+await using var emulator = new MSignEmulatorBuilder("ghcr.io/gennadiysinigur/msign-emulator:0.1").Build();
 await emulator.StartAsync();
 
 // Settings for the official client

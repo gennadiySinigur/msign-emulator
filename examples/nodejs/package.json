@@ -1,0 +1,8 @@
+{
+  "name": "msign-example",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.19" },
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "soap": "^1.15.0" }
+}
