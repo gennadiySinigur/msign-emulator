@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import https from 'node:https';
 import soap from 'soap';
@@ -8,6 +8,12 @@ const apiAddress = process.env.MSIGN_API ?? 'https://localhost:8443/MSign.svc';
 const frontendAddress = process.env.MSIGN_FRONTEND ?? 'https://127.0.0.1:8444';
 const certs = new URL('../certs/', import.meta.url);
 const port = 3000;
+
+if (!existsSync(new URL('demo-system.pfx', certs)) || !existsSync(new URL('ca.crt', certs))) {
+  console.error(`The emulator certificates are missing. Start the emulator, then run in this folder:
+  docker cp msign-emulator:/data/certs ../certs`);
+  process.exit(1);
+}
 
 // The client certificate identifies this system. "ca" is only for the emulator: leave it out with the real MSign.
 const tls = {

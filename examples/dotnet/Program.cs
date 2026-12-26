@@ -7,6 +7,16 @@ using System.Text;
 using Egov.Integrations.MSign.Soap;
 
 var builder = WebApplication.CreateBuilder(args);
+string?[] certificates = [builder.Configuration["Certificate:Path"], builder.Configuration["EmulatorCa"]];
+if (certificates.Any(path => !string.IsNullOrEmpty(path) && !File.Exists(path)))
+{
+    Console.Error.WriteLine("""
+        The emulator certificates are missing. Start the emulator, then run in this folder:
+          docker cp msign-emulator:/data/certs ../certs
+        """);
+    return 1;
+}
+
 builder.Services.AddSystemCertificate(builder.Configuration.GetSection("Certificate"));
 builder.Services.AddMSignSoapClient(builder.Configuration.GetSection("MSignSoap"));
 var app = builder.Build();
@@ -76,6 +86,7 @@ app.MapPost("/callback", async (HttpRequest http) =>
 });
 
 app.Run();
+return 0;
 
 static IResult Page(string body, int status = 200) => Results.Content(
     $"<!doctype html><html lang=\"en\"><title>MSign example</title><h1>MSign example</h1>{body}<p><a href=\"/\">Start again</a></p></html>",
