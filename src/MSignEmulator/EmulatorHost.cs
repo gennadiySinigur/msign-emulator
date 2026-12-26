@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.EntityFrameworkCore;
 using MSignEmulator.Certificates;
 using MSignEmulator.Contracts;
+using MSignEmulator.Control;
 using MSignEmulator.Data;
 using MSignEmulator.Pages;
 using MSignEmulator.Signing;
@@ -59,6 +60,8 @@ public static class EmulatorHost
         builder.Services.AddSingleton<XadesSignatures>();
         builder.Services.AddSingleton<PdfSignatures>();
         builder.Services.AddSingleton<SignRequestStore>();
+        builder.Services.AddSingleton<ScenarioStore>();
+        builder.Services.AddSingleton<SoapJournal>();
         builder.Services.AddDataProtection()
             .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataPath, "keys")));
         builder.Services.AddRazorPages();
@@ -69,11 +72,14 @@ public static class EmulatorHost
         using (var db = app.Services.GetRequiredService<IDbContextFactory<EmulatorDb>>().CreateDbContext())
             db.Prepare(app.Logger);
 
+        app.UseWhen(http => http.Request.Path.StartsWithSegments("/MSign.svc"), branch =>
+            branch.Use(app.Services.GetRequiredService<SoapJournal>().RecordAsync));
         app.UseServiceModel(services => services
             .AddService<MSignService>()
             .AddServiceEndpoint<MSignService, IMSign>(CreateBinding(options.MaxMessageBytes), "/MSign.svc"));
         app.Services.GetRequiredService<ServiceMetadataBehavior>().HttpsGetEnabled = true;
         app.MapSigningEntry();
+        app.MapControlApi();
         app.MapRazorPages();
         return app;
     }

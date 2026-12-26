@@ -27,12 +27,17 @@ internal static class SigningEntry
         var language = Texts.Supported(Parameter("lang")) ?? "ro";
         var request = await store.FindAsync(id);
         if (request is null) return Problem("notfound", language);
-        if (request.Status != SignStatus.Pending) return SeeOther($"/{request.Id}/result");
 
         // Only web addresses: the page puts this value into a form action.
-        if (!Uri.TryCreate(Parameter("ReturnUrl"), UriKind.Absolute, out var returnUrl)
-            || (returnUrl.Scheme != Uri.UriSchemeHttps && returnUrl.Scheme != Uri.UriSchemeHttp))
-            return Problem("returnurl", language);
+        var validReturnUrl = Uri.TryCreate(Parameter("ReturnUrl"), UriKind.Absolute, out var returnUrl)
+            && (returnUrl.Scheme == Uri.UriSchemeHttps || returnUrl.Scheme == Uri.UriSchemeHttp);
+        if (request.Status != SignStatus.Pending)
+        {
+            if (validReturnUrl)
+                await store.OpenCompletedAsync(request.Id, returnUrl!.OriginalString, Parameter("RelayState"), language);
+            return SeeOther($"/{request.Id}/result");
+        }
+        if (!validReturnUrl) return Problem("returnurl", language);
 
         var instrument = Parameter("Instrument")?.ToLowerInvariant();
         if (instrument is not null && !Instruments.Contains(instrument))
@@ -43,7 +48,7 @@ internal static class SigningEntry
 
         var msisdn = SignModel.NormalizePhone(Parameter("MSISDN"));
         await store.OpenAsync(
-            request.Id, returnUrl.OriginalString, Parameter("RelayState"), language, instrument, msisdn);
+            request.Id, returnUrl!.OriginalString, Parameter("RelayState"), language, instrument, msisdn);
 
         // As documented, "mobile" skips the choice of instrument only when both the phone and the signer are known.
         if (instrument == "mobile" && msisdn is not null && request.ExpectedSignerId is { } signer)

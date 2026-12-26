@@ -25,6 +25,8 @@ public sealed class ClientSystems
         }
     }
 
+    public bool Contains(string name) => _bySerial.Values.Any(s => s.Name == name);
+
     public ClientSystem? Find(X509Certificate2 certificate) =>
         _bySerial.GetValueOrDefault(Normalize(certificate.SerialNumber));
 

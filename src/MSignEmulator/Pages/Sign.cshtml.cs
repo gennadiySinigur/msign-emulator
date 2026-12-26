@@ -19,8 +19,10 @@ public sealed class SignModel(
     public string? MobileIdnp { get; private set; }
     public string? MobilePhone { get; private set; }
 
-    /// <summary>The page reloads itself when the request expires.</summary>
-    public int SecondsLeft => Math.Max(1, (int)Math.Ceiling((Data.ExpiresAt - time.GetUtcNow().UtcDateTime).TotalSeconds) + 1);
+    /// <summary>The page reloads itself when the request expires or a scenario ends it.</summary>
+    public int SecondsLeft => Math.Max(1, (int)Math.Ceiling((NextChange - time.GetUtcNow().UtcDateTime).TotalSeconds) + 1);
+
+    private DateTime NextChange => Data.ScenarioDueAt < Data.ExpiresAt ? Data.ScenarioDueAt.Value : Data.ExpiresAt;
 
     public async Task<IActionResult> OnGetAsync(string id, string? lang)
     {

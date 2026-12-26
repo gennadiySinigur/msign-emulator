@@ -14,14 +14,15 @@ public sealed record DocumentInfo(string? Name, long Size, byte[]? Hash);
 /// </summary>
 public sealed class SignRequestStore(
     IDbContextFactory<EmulatorDb> factory, XadesSignatures xades, PdfSignatures pdf,
-    CertificateFiles certificates, EmulatorOptions options, TimeProvider time)
+    CertificateFiles certificates, TestPersons persons, EmulatorOptions options, TimeProvider time)
 {
     public const int MaxWrongPins = 3;
 
     private DateTime Now => time.GetUtcNow().UtcDateTime;
 
-    public async Task<string> AddAsync(ClientSystem owner, SignRequest request)
+    public async Task<string> AddAsync(ClientSystem owner, SignRequest request, ScenarioEntity? scenario)
     {
+        var now = Now;
         var entity = new SignRequestEntity
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -36,8 +37,11 @@ public sealed class SignRequestStore(
             DelegatorId = request.ExpectedSigner?.DelegatorID,
             DelegatedRoleId = request.ExpectedSigner?.DelegatedRoleID ?? 0,
             Status = SignStatus.Pending,
-            CreatedAt = Now,
-            ExpiresAt = Now.AddMinutes(options.RequestLifetimeMinutes),
+            ScenarioOutcome = scenario?.Outcome,
+            ScenarioSignerId = scenario?.SignerId,
+            ScenarioDueAt = scenario is null ? null : now.AddMilliseconds(scenario.DelayMs),
+            CreatedAt = now,
+            ExpiresAt = now.AddMinutes(options.RequestLifetimeMinutes),
             Contents =
             [
                 .. request.Contents!.Select((c, i) => new SignContentEntity
@@ -57,17 +61,48 @@ public sealed class SignRequestStore(
         return entity.Id;
     }
 
-    /// <summary>Returns the request without its documents, after expiring it if its time is over.</summary>
+    /// <summary>
+    /// Returns the request without its documents. First it applies whatever should have happened by now:
+    /// the outcome from a scenario or the expiry. Nothing reads requests in another way, so no timer is needed.
+    /// </summary>
     public async Task<SignRequestEntity?> FindAsync(string id)
     {
         await using var db = await factory.CreateDbContextAsync();
+        id = id.ToLowerInvariant();
         var now = Now;
+        var due = await Pending(db, id).AsNoTracking()
+            .SingleOrDefaultAsync(r => r.ScenarioDueAt <= now && r.ScenarioDueAt <= r.ExpiresAt);
+        if (due is not null) await CompleteAsync(due, due.ScenarioOutcome!.Value, due.ScenarioSignerId);
+
         await Pending(db, id).Where(r => r.ExpiresAt <= now).ExecuteUpdateAsync(set => set
             .SetProperty(r => r.Status, SignStatus.Expired)
             .SetProperty(r => r.CompletedAt, r => r.ExpiresAt));
-        id = id.ToLowerInvariant();
         return await db.SignRequests.AsNoTracking().SingleOrDefaultAsync(r => r.Id == id);
     }
+
+    /// <summary>The newest requests first.</summary>
+    public async Task<List<SignRequestEntity>> GetLatestAsync(int limit)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        var ids = await db.SignRequests.OrderByDescending(r => r.CreatedAt).Take(limit).Select(r => r.Id).ToListAsync();
+        var requests = new List<SignRequestEntity>();
+        foreach (var id in ids)
+            if (await FindAsync(id) is { } request) requests.Add(request);
+        return requests;
+    }
+
+    /// <summary>Ends a request without a person. Returns false if it has already ended.</summary>
+    /// <param name="signerId">Who signs; by default the expected signer, or the first test person.</param>
+    public Task<bool> CompleteAsync(SignRequestEntity request, Outcome outcome, string? signerId) => outcome switch
+    {
+        Outcome.Success => SignAsync(
+            request, signerId is null ? persons.For(request.ExpectedSignerId).First() : persons.Get(signerId)),
+        Outcome.Cancelled => FailAsync(request.Id, FailureReason.Cancelled),
+        Outcome.WrongPin => FailAsync(request.Id, FailureReason.WrongPin),
+        Outcome.SignerMismatch => FailAsync(request.Id, FailureReason.SignerMismatch),
+        Outcome.Expired => ExpireAsync(request.Id),
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
+    };
 
     public async Task<List<DocumentInfo>> GetDocumentsAsync(SignRequestEntity request)
     {
@@ -104,6 +139,20 @@ public sealed class SignRequestStore(
             .SetProperty(r => r.MobileSignerId, (string?)null));
     }
 
+    /// <summary>
+    /// Remembers where to return from a request that ended before the browser came, which happens with scenarios.
+    /// Only the first browser counts.
+    /// </summary>
+    public async Task OpenCompletedAsync(string id, string returnUrl, string? relayState, string language)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        await db.SignRequests.Where(r => r.Id == id && r.Status != SignStatus.Pending && r.ReturnUrl == null)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(r => r.ReturnUrl, returnUrl)
+                .SetProperty(r => r.RelayState, relayState)
+                .SetProperty(r => r.Language, language));
+    }
+
     public async Task SetLanguageAsync(string id, string language)
     {
         await using var db = await factory.CreateDbContextAsync();
@@ -131,17 +180,15 @@ public sealed class SignRequestStore(
         return left;
     }
 
-    public Task FailAsync(string id, FailureReason reason) => FinishAsync(id, SignStatus.Failure, reason, null);
+    public Task<bool> FailAsync(string id, FailureReason reason) => FinishAsync(id, SignStatus.Failure, reason, null);
 
-    public Task ExpireAsync(string id) => FinishAsync(id, SignStatus.Expired, null, null);
+    public Task<bool> ExpireAsync(string id) => FinishAsync(id, SignStatus.Expired, null, null);
 
-    public async Task SignAsync(SignRequestEntity request, Person signer)
+    /// <summary>Returns false if the request has already ended.</summary>
+    public async Task<bool> SignAsync(SignRequestEntity request, Person signer)
     {
         if (request.ExpectedSignerId is { } expected && expected != signer.Idnp)
-        {
-            await FailAsync(request.Id, FailureReason.SignerMismatch);
-            return;
-        }
+            return await FailAsync(request.Id, FailureReason.SignerMismatch);
 
         // Signing takes time, so it is done before the transaction that would block other requests.
         await using var db = await factory.CreateDbContextAsync();
@@ -156,14 +203,16 @@ public sealed class SignRequestStore(
         }
 
         await using var transaction = await db.Database.BeginTransactionAsync();
-        if (await FinishAsync(db, request.Id, SignStatus.Success, null, signer.Idnp)) await db.SaveChangesAsync();
+        var finished = await FinishAsync(db, request.Id, SignStatus.Success, null, signer.Idnp);
+        if (finished) await db.SaveChangesAsync();
         await transaction.CommitAsync();
+        return finished;
     }
 
-    private async Task FinishAsync(string id, SignStatus status, FailureReason? reason, string? signedBy)
+    private async Task<bool> FinishAsync(string id, SignStatus status, FailureReason? reason, string? signedBy)
     {
         await using var db = await factory.CreateDbContextAsync();
-        await FinishAsync(db, id, status, reason, signedBy);
+        return await FinishAsync(db, id, status, reason, signedBy);
     }
 
     private async Task<bool> FinishAsync(

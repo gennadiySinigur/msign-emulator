@@ -44,6 +44,14 @@ public sealed class EmulatorOptions
     /// <summary>Added to the time that a signature claims, to imitate signers with a wrong clock or time zone.</summary>
     public int SigningTimeOffsetMinutes { get; set; }
 
+    /// <summary>
+    /// Ends every request in this way without a person, unless a scenario says otherwise. Empty waits for a person.
+    /// </summary>
+    public Outcome? DefaultOutcome { get; set; }
+
+    /// <summary>How many SOAP calls the journal keeps. 0 turns it off.</summary>
+    public int JournalSize { get; set; } = 1000;
+
     /// <summary>How long a request waits for the signer. MSign does not document its value.</summary>
     public int RequestLifetimeMinutes { get; set; } = 60;
 }

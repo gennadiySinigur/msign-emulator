@@ -50,15 +50,18 @@ public sealed class EmulatorFixture : IAsyncLifetime
             Path.Combine(certs, "demo-system.pfx"), CertificateFiles.DemoPassword);
     }
 
-    public IMSignSoapClient CreateClient(X509Certificate2? certificate = null)
+    public IMSignSoapClient CreateClient(X509Certificate2? certificate = null) =>
+        CreateClient(new Uri(Address, "MSign.svc"), WebAddress, certificate ?? DemoSystem, _ca);
+
+    public static IMSignSoapClient CreateClient(Uri api, Uri frontend, X509Certificate2 certificate, X509Certificate2 ca)
     {
         var services = new ServiceCollection();
         services.AddMSignSoapClient(options =>
         {
-            options.ApiAddress = new Uri(Address, "MSign.svc");
-            options.FrontendAddress = WebAddress;
+            options.ApiAddress = api;
+            options.FrontendAddress = frontend;
             options.ServiceRootUrl = new Uri("https://localhost:5001");
-            options.SystemCertificate = certificate ?? DemoSystem;
+            options.SystemCertificate = certificate;
         });
         var client = services.BuildServiceProvider().GetRequiredService<IMSignSoapClient>();
 
@@ -67,7 +70,7 @@ public sealed class EmulatorFixture : IAsyncLifetime
             new X509ServiceCertificateAuthentication
             {
                 CertificateValidationMode = X509CertificateValidationMode.Custom,
-                CustomCertificateValidator = new CaValidator(_ca),
+                CustomCertificateValidator = new CaValidator(ca),
             };
         return client;
     }
