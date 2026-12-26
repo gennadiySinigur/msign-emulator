@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="CoreWCF.Http" Version="1.9.2" />
+    <PackageReference Include="CoreWCF.Primitives" Version="1.9.2" />
+    <!-- CoreWCF pulls in 10.0.2, which has a known vulnerability (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+  </ItemGroup>
+</Project>
