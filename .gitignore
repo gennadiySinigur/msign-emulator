@@ -8,3 +8,5 @@ TestResults/
 src/MSignEmulator/data/
 *.pfx
 *.key
+examples/certs/
+node_modules/

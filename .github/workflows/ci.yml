@@ -44,3 +44,15 @@ jobs:
         run: dotnet tests/MSignEmulator.Tests/bin/Release/net10.0/MSignEmulator.Tests.dll -class MSignEmulator.Tests.ContainerTests
         env:
           MSIGN_EMULATOR_IMAGE: msign-emulator:test
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Sign through the example applications
+        run: |
+          docker run -d --name msign-emulator -p 8443:8443 -p 8444:8444 msign-emulator:test
+          curl -sSk --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null https://127.0.0.1:8444/_emulator/requests
+          docker cp msign-emulator:/data/certs examples/certs
+          (cd examples/dotnet && dotnet run &)
+          (cd examples/nodejs && npm ci && npm start &)
+          examples/test.sh http://localhost:5001
+          examples/test.sh http://localhost:3000
