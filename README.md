@@ -23,7 +23,9 @@ Signatures are cryptographically real, but the certificates come from a test CA 
 - a PDF gets an embedded signature with a timestamp, and can be signed again by other people
 - `VerifySignatures` checks the signature, the content, the timestamp and the certificate
 
-Automatic scenarios for CI are not ready yet.
+For automated tests, requests can end without a browser: on command, by scenarios, or always in the same way.
+
+The Docker image and the NuGet package are not published yet, so build them from this repository.
 
 ## Run
 
@@ -45,6 +47,15 @@ not asked for a client certificate. The first start creates these files in `src/
 
 The CA is generated on your machine and is different for everyone. Trust it only on development machines,
 and prefer trusting it for one process. On Linux, for example, point `SSL_CERT_FILE` at a bundle that includes it.
+
+Or run it in Docker:
+
+```shell
+docker build -t msign-emulator .
+docker run -p 8443:8443 -p 8444:8444 -v msign-emulator:/data msign-emulator
+```
+
+The certificates are in `/data/certs`. Without the volume they are new in every container.
 
 ## Connect an application
 
@@ -78,6 +89,53 @@ optionally, `RelayState`, `lang`, `Instrument` and `MSISDN`, by GET or POST. The
 
 If the request has an `ExpectedSigner` and somebody else signs, it fails.
 
+## Automated tests
+
+Tests can do without the signing page. The simplest way is one setting for all requests: `Emulator__DefaultOutcome=Success`.
+For more control, use the API on the port of the signing page. Commands are JSON with `Content-Type: application/json`.
+
+| Request | Effect |
+|---------|--------|
+| `POST /_emulator/requests/{id}/complete` | Ends a pending request now. Answers 409 if it has already ended. |
+| `POST /_emulator/scenarios` | Prepares the outcome of requests that are posted later |
+| `GET`, `DELETE /_emulator/scenarios` | Lists or removes all scenarios |
+| `GET /_emulator/requests`, `GET /_emulator/requests/{id}` | Shows the last 100 requests, or one |
+| `GET /_emulator/journal?requestId={id}` | Shows the last 100 SOAP calls with their XML, cut at 64 KB. `requestId` is optional. |
+
+```shell
+curl --cacert ca.crt https://127.0.0.1:8444/_emulator/scenarios \
+  --json '{"outcome": "Cancelled", "uses": 1}'
+```
+
+`outcome` is `Success`, `Cancelled`, `WrongPin`, `SignerMismatch` or `Expired`. With `Success` you can choose the `signer`
+by IDNP. By default it is the expected signer, or the first test person. A scenario also accepts:
+
+- `uses`: how many requests it applies to. Without it, the scenario has no limit.
+- `delayMs`: how long the request stays pending first
+- `clientSystem`: the name of the only system it applies to
+- `fault` instead of `outcome`: `PostSignRequest` answers with this fault code
+
+Scenarios with `uses` go first, in the order they were added. After them, the newest one without a limit applies.
+If a browser opens a request that has already ended, it still returns to the application.
+
+### Testcontainers for .NET
+
+The `MSignEmulator.Testcontainers` project starts the image from a test:
+
+```csharp
+await using var emulator = new MSignEmulatorBuilder("msign-emulator").Build();
+await emulator.StartAsync();
+
+// Settings for the official client
+var apiAddress = emulator.ApiAddress;
+var frontendAddress = emulator.FrontendAddress;
+var clientCertificate = await emulator.GetClientCertificateAsync();
+var ca = await emulator.GetCaCertificateAsync(); // the application must trust it
+
+await emulator.CompleteAsync(requestId, SigningOutcome.Success);
+await emulator.AddScenarioAsync(new SigningScenario { Outcome = SigningOutcome.Expired, Uses = 1 });
+```
+
 ## Verify
 
 `VerifySignatures` accepts only signatures made by this emulator with the same `DataPath`. A signature that is intact but
@@ -102,10 +160,12 @@ Set them in `appsettings.json`, or as environment variables such as `Emulator__P
 | `Emulator:PdfProfile` | `Mobile` | `Mobile`: `adbe.pkcs7.detached` with an embedded revocation list. `PadesT`: PAdES baseline T. |
 | `Emulator:RevokedCertificates` | `0` | Fictional entries in the revocation list, about 37 bytes each. With `70000`, every PDF signature in the `Mobile` profile adds about 5 MB to the file. |
 | `Emulator:SigningTimeOffsetMinutes` | `0` | Shift of the claimed signing time, to imitate a signer with a wrong clock. The timestamp stays correct. |
+| `Emulator:DefaultOutcome` | empty | Ends every request in this way without a person, unless a scenario applies |
+| `Emulator:JournalSize` | `1000` | How many SOAP calls the journal keeps, including the beginning of the documents. `0` turns it off. |
 | `Emulator:RequestLifetimeMinutes` | `60` | Time until a pending request expires. The value in MSign is not documented. |
 
 The emulator does not check who issued a client certificate, only that its serial number is registered.
-Do not expose it to the internet.
+The control API has no authentication at all. Do not expose the emulator to the internet.
 
 ## Differences from MSign
 
@@ -140,6 +200,8 @@ dotnet build
 pwsh tests/MSignEmulator.Tests/bin/Debug/net10.0/playwright.ps1 install chromium
 dotnet test
 ```
+
+The test of the Docker image is skipped unless `MSIGN_EMULATOR_IMAGE` names a built image.
 
 ## License
 

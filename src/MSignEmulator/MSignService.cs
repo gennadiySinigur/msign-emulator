@@ -1,12 +1,13 @@
 using CoreWCF;
 using MSignEmulator.Contracts;
+using MSignEmulator.Control;
 using MSignEmulator.Signing;
 
 namespace MSignEmulator;
 
 [ServiceBehavior(Name = "MSign", Namespace = Xml.Namespace)]
 public sealed class MSignService(
-    IHttpContextAccessor http, ClientSystems systems, SignRequestStore store,
+    IHttpContextAccessor http, ClientSystems systems, SignRequestStore store, ScenarioStore scenarios,
     XadesSignatures xades, PdfSignatures pdf, ILogger<MSignService> logger) : IMSign
 {
     public async Task<string> PostSignRequest(SignRequest request)
@@ -23,7 +24,11 @@ public sealed class MSignService(
         if (request.ContentType == ContentType.Hash && request.Contents!.Any(c => c.Content!.Length == 20))
             logger.LogWarning("{System} sent a SHA-1 hash. The MSign provider specification no longer accepts SHA-1.", system.Name);
 
-        var id = await store.AddAsync(system, request);
+        var scenario = await scenarios.TakeAsync(system.Name);
+        if (scenario?.Fault is { } fault) throw MSignFault.Emulated(fault);
+
+        var id = await store.AddAsync(system, request, scenario);
+        if (SoapJournal.Current(http.HttpContext) is { } entry) entry.RequestId = id;
         logger.LogInformation("{System} posted sign request {RequestId}: {Count} x {ContentType}",
             system.Name, id, request.Contents!.Length, request.ContentType);
         return id;
@@ -34,11 +39,12 @@ public sealed class MSignService(
         var system = Authenticate("Unknown or unregistered system");
         var lang = RequestValidator.Language(language);
         if (string.IsNullOrWhiteSpace(requestID)) throw MSignFault.InvalidParameter("requestID is required");
+        if (SoapJournal.Current(http.HttpContext) is { } entry) entry.RequestId = requestID.ToLowerInvariant();
 
         var stored = await store.FindAsync(requestID) ?? throw MSignFault.RequestNotFound();
         if (stored.ClientCertificateSerial != system.CertificateSerial)
             throw MSignFault.AuthorizationFailed("This signature request was not initiated by this system");
-        
+
         return new SignResponse
         {
             Status = stored.Status,
@@ -83,7 +89,9 @@ public sealed class MSignService(
     {
         var certificate = http.HttpContext?.Connection.ClientCertificate
             ?? throw MSignFault.AuthenticationFailed("Invalid authentication certificate provided");
-        return systems.Find(certificate)
+        var system = systems.Find(certificate)
             ?? throw MSignFault.AuthenticationFailed($"{unknownMessage}: {certificate.SerialNumber}");
+        if (SoapJournal.Current(http.HttpContext) is { } entry) entry.ClientSystem = system.Name;
+        return system;
     }
 }

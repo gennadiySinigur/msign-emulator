@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/MSignEmulator/MSignEmulator.csproj" />
+    <Project Path="src/MSignEmulator.Testcontainers/MSignEmulator.Testcontainers.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MSignEmulator.Tests/MSignEmulator.Tests.csproj" />

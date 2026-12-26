@@ -13,5 +13,6 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/MSignEmulator/MSignEmulator.csproj" />
+    <ProjectReference Include="../../src/MSignEmulator.Testcontainers/MSignEmulator.Testcontainers.csproj" />
   </ItemGroup>
 </Project>

@@ -29,3 +29,18 @@ jobs:
         shell: pwsh
         run: tests/MSignEmulator.Tests/bin/Release/net10.0/playwright.ps1 install --only-shell chromium
       - run: dotnet test -c Release --no-build
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: docker build -t msign-emulator:test .
+      - run: dotnet build -c Release
+      - name: Test the image through the Testcontainers module
+        run: dotnet tests/MSignEmulator.Tests/bin/Release/net10.0/MSignEmulator.Tests.dll -class MSignEmulator.Tests.ContainerTests
+        env:
+          MSIGN_EMULATOR_IMAGE: msign-emulator:test
