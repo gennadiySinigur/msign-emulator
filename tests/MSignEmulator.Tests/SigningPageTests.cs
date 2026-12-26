@@ -51,6 +51,46 @@ public sealed class SigningPageTests(EmulatorFixture emulator, BrowserFixture br
         Assert.Contains(Expected, certificate.Subject);
     }
 
+    /// <summary>Cases 05 and 06: a signature is verified, first as it is, then with changed data.</summary>
+    [Theory]
+    [InlineData(ContentType.Hash)]
+    [InlineData(ContentType.Pdf)]
+    public async Task Signature_can_be_verified(ContentType type)
+    {
+        var request = SoapContractTests.HashRequest();
+        request.ContentType = type;
+        if (type == ContentType.Pdf) request.Contents[0].Content = TestPdf.Create();
+        var id = await _client.PostSignRequestAsync(request);
+        await _page.GotoAsync(Redirect(id));
+        await Button("Sign").ClickAsync();
+        await AssertCallbackAsync(id, "state");
+        var signed = (await _client.GetSignResponseAsync(id, "en")).Results.Single();
+
+        var valid = await VerifyAsync(signed.Signature, request.Contents[0].Content);
+        Assert.True(valid.SignaturesValid);
+        Assert.Equal("The signature is valid", valid.Message);
+        var certificate = Assert.Single(valid.Certificates);
+        Assert.True(certificate.SignatureValid);
+        Assert.Equal(signed.Certificate, certificate.Certificate);
+        Assert.Contains(Expected, certificate.Subject);
+        Assert.Equal(DateTime.UtcNow, certificate.SignedAt!.Value.ToUniversalTime(), TimeSpan.FromMinutes(1));
+
+        var changedHash = System.Security.Cryptography.SHA256.HashData("changed"u8);
+        var changedPdf = type == ContentType.Pdf ? [.. signed.Signature, (byte)'\n'] : signed.Signature;
+        var invalid = await VerifyAsync(changedPdf, changedHash);
+        Assert.False(invalid.SignaturesValid);
+        Assert.Equal("The signature is not valid", invalid.Message);
+        Assert.False(Assert.Single(invalid.Certificates).SignatureValid);
+
+        async Task<VerificationResult> VerifyAsync(byte[] signature, byte[] content) =>
+            (await _client.VerifySignaturesAsync(new VerificationRequest
+            {
+                SignedContentType = type,
+                Language = "en",
+                Contents = [new VerificationContent { Signature = signature, Content = type == ContentType.Hash ? content : null }],
+            })).Results.Single();
+    }
+
     [Fact]
     public async Task Mobile_signature_needs_the_pin()
     {

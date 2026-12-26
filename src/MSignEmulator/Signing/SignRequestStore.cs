@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MSignEmulator.Certificates;
 using MSignEmulator.Contracts;
 using MSignEmulator.Data;
 
@@ -12,7 +13,8 @@ public sealed record DocumentInfo(string? Name, long Size, byte[]? Hash);
 /// and never changes after that: every update below is conditional on the request still being pending.
 /// </summary>
 public sealed class SignRequestStore(
-    IDbContextFactory<EmulatorDb> factory, SignatureStub signatures, EmulatorOptions options, TimeProvider time)
+    IDbContextFactory<EmulatorDb> factory, XadesSignatures xades, PdfSignatures pdf,
+    CertificateFiles certificates, EmulatorOptions options, TimeProvider time)
 {
     public const int MaxWrongPins = 3;
 
@@ -141,18 +143,20 @@ public sealed class SignRequestStore(
             return;
         }
 
+        // Signing takes time, so it is done before the transaction that would block other requests.
         await using var db = await factory.CreateDbContextAsync();
-        await using var transaction = await db.Database.BeginTransactionAsync();
-        if (await FinishAsync(db, request.Id, SignStatus.Success, null, signer.Idnp))
+        var contents = await db.SignContents.Where(c => c.RequestId == request.Id).ToListAsync();
+        var certificate = certificates.GetSigner(signer);
+        foreach (var content in contents)
         {
-            var certificate = signatures.IssueCertificate(signer);
-            await foreach (var content in db.SignContents.Where(c => c.RequestId == request.Id).AsAsyncEnumerable())
-            {
-                content.Certificate = certificate;
-                content.Signature = signatures.Sign(request.ContentType, content.Content);
-            }
-            await db.SaveChangesAsync();
+            content.Certificate = certificate.RawData;
+            content.Signature = request.ContentType == ContentType.Pdf
+                ? await pdf.SignAsync(content.Content, certificate, request.SignatureReason)
+                : xades.Sign(content.Content, content.Name, certificate);
         }
+
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        if (await FinishAsync(db, request.Id, SignStatus.Success, null, signer.Idnp)) await db.SaveChangesAsync();
         await transaction.CommitAsync();
     }
 

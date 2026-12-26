@@ -24,7 +24,7 @@ public static class EmulatorHost
             ApplicationName = typeof(EmulatorHost).Assembly.GetName().Name,
         });
         var options = builder.Configuration.GetSection(EmulatorOptions.Section).Get<EmulatorOptions>() ?? new();
-        var certificates = CertificateFiles.LoadOrCreate(options.DataPath, options.ServerNames);
+        var certificates = CertificateFiles.LoadOrCreate(options.DataPath, options.ServerNames, options.RevokedCertificates);
 
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
@@ -55,7 +55,9 @@ public static class EmulatorHost
         builder.Services.AddDbContextFactory<EmulatorDb>(db =>
             db.UseSqlite($"Data Source={Path.Combine(options.DataPath, "msign-emulator.db")}"));
         builder.Services.AddSingleton<TestPersons>();
-        builder.Services.AddSingleton<SignatureStub>();
+        builder.Services.AddSingleton<TimestampAuthority>();
+        builder.Services.AddSingleton<XadesSignatures>();
+        builder.Services.AddSingleton<PdfSignatures>();
         builder.Services.AddSingleton<SignRequestStore>();
         builder.Services.AddDataProtection()
             .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(options.DataPath, "keys")));

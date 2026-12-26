@@ -14,12 +14,19 @@ public sealed class CertificateFiles
     public const string DemoPassword = "demo";
 
     private readonly Lock _issuing = new();
+    private readonly Dictionary<(string, string), X509Certificate2> _signers = [];
 
     public required X509Certificate2 Ca { get; init; }
     public required X509Certificate2 Server { get; init; }
     public required X509Certificate2 Demo { get; init; }
 
-    public static CertificateFiles LoadOrCreate(string dataPath, IEnumerable<string> serverNames)
+    /// <summary>Certificate of the built-in time stamping authority.</summary>
+    public required X509Certificate2 Timestamping { get; init; }
+
+    /// <summary>DER-encoded revocation list of the test CA.</summary>
+    public required byte[] RevocationList { get; init; }
+
+    public static CertificateFiles LoadOrCreate(string dataPath, IEnumerable<string> serverNames, int revokedCertificates = 0)
     {
         var directory = Path.Combine(dataPath, "certs");
         Directory.CreateDirectory(directory);
@@ -33,23 +40,73 @@ public sealed class CertificateFiles
 
         // Not stored: the names can change between starts, and clients trust the CA, not this certificate.
         using var server = Issue(ca, new("CN=localhost"), ServerAuth, ["localhost", "127.0.0.1", "::1", .. serverNames]);
-        return new CertificateFiles { Ca = ca, Server = Reload(server), Demo = demo };
+        return new CertificateFiles
+        {
+            Ca = ca,
+            Server = Reload(server),
+            Demo = demo,
+            Timestamping = Issue(ca, new("CN=msign-emulator TEST time stamping"), TimeStamping, []),
+            RevocationList = CreateRevocationList(ca, revokedCertificates),
+        };
     }
 
     /// <summary>
-    /// Issues a certificate for a fictional signer. The person's IDNP goes into the subject's serialNumber,
+    /// Returns the certificate and the key of a fictional signer. The person's IDNP goes into the subject's serialNumber,
     /// with the prefix given as an example in the MSign provider specification.
     /// </summary>
-    public X509Certificate2 IssueSigner(Person person)
+    public X509Certificate2 GetSigner(Person person)
+    {
+        lock (_issuing)
+        {
+            if (!_signers.TryGetValue((person.Name, person.Idnp), out var certificate))
+                _signers[(person.Name, person.Idnp)] = certificate = IssueSigner(person);
+            return certificate;
+        }
+    }
+
+    /// <summary>Whether this emulator issued the certificate and it was valid at the given time.</summary>
+    public bool IsIssuedHere(X509Certificate2 certificate, DateTimeOffset at)
+    {
+        using var chain = new X509Chain
+        {
+            ChainPolicy =
+            {
+                TrustMode = X509ChainTrustMode.CustomRootTrust,
+                CustomTrustStore = { Ca },
+                RevocationMode = X509RevocationMode.NoCheck,
+                VerificationTime = at.LocalDateTime,
+                DisableCertificateDownloads = true,
+            },
+        };
+        return chain.Build(certificate);
+    }
+
+    private X509Certificate2 IssueSigner(Person person)
     {
         var subject = new X500DistinguishedNameBuilder();
         subject.AddCommonName($"{person.Name} (msign-emulator TEST)");
         subject.Add("2.5.4.5", $"PNOMD-{person.Idnp}", System.Formats.Asn1.UniversalTagNumber.PrintableString);
-        lock (_issuing) return Issue(Ca, subject.Build(), null, []);
+        return Issue(Ca, subject.Build(), null, []);
     }
 
     private const string ServerAuth = "1.3.6.1.5.5.7.3.1";
     private const string ClientAuth = "1.3.6.1.5.5.7.3.2";
+    private const string TimeStamping = "1.3.6.1.5.5.7.3.8";
+
+    private static byte[] CreateRevocationList(X509Certificate2 ca, int revokedCertificates)
+    {
+        var builder = new CertificateRevocationListBuilder();
+        for (var i = 0; i < revokedCertificates; i++) builder.AddEntry(CreateSerial(), DateTimeOffset.UtcNow.AddDays(-1));
+        return builder.Build(
+            ca, crlNumber: 1, nextUpdate: ca.NotAfter, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+    }
+
+    internal static byte[] CreateSerial()
+    {
+        var number = RandomNumberGenerator.GetBytes(16);
+        number[0] = (byte)(number[0] & 0x7F | 0x40); // positive, with no leading zero
+        return number;
+    }
 
     private static X509Certificate2 CreateCa()
     {
@@ -72,9 +129,9 @@ public sealed class CertificateFiles
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(
             X509KeyUsageFlags.DigitalSignature
-            | (usage is null ? X509KeyUsageFlags.NonRepudiation : X509KeyUsageFlags.KeyEncipherment), true));
+            | (usage is null or TimeStamping ? X509KeyUsageFlags.NonRepudiation : X509KeyUsageFlags.KeyEncipherment), true));
         if (usage is not null)
-            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(usage)], false));
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(usage)], critical: usage == TimeStamping));
         request.CertificateExtensions.Add(
             X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, true, false));
         if (names.Count > 0)
@@ -88,12 +145,9 @@ public sealed class CertificateFiles
             request.CertificateExtensions.Add(san.Build());
         }
 
-        var serial = RandomNumberGenerator.GetBytes(16);
-        serial[0] = (byte)(serial[0] & 0x7F | 0x40); // positive, with no leading zero
-
         // macOS and iOS reject TLS server certificates valid for more than 825 days.
         var notAfter = usage == ServerAuth ? DateTimeOffset.UtcNow.AddDays(800) : ca.NotAfter;
-        using var certificate = request.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), notAfter, serial);
+        using var certificate = request.Create(ca, DateTimeOffset.UtcNow.AddDays(-1), notAfter, CreateSerial());
         return certificate.CopyWithPrivateKey(key);
     }
 

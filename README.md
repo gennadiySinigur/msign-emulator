@@ -17,11 +17,13 @@ Early development. What works today:
 - a signing page in Romanian, Russian and English, with an emulated phone for the mobile signature
 - the return to the application and all four statuses
 
-What does not work yet:
+Signatures are cryptographically real, but the certificates come from a test CA that is generated on your machine:
 
-- **Signatures are stubs.** For a hash the "signature" is a small XML marker, for a PDF it is the unchanged document.
-  The signer's certificate is a real X.509 test certificate.
-- `VerifySignatures` always answers that the signature is not valid
+- a hash gets a detached XAdES-T signature
+- a PDF gets an embedded signature with a timestamp, and can be signed again by other people
+- `VerifySignatures` checks the signature, the content, the timestamp and the certificate
+
+Automatic scenarios for CI are not ready yet.
 
 ## Run
 
@@ -76,6 +78,13 @@ optionally, `RelayState`, `lang`, `Instrument` and `MSISDN`, by GET or POST. The
 
 If the request has an `ExpectedSigner` and somebody else signs, it fails.
 
+## Verify
+
+`VerifySignatures` accepts only signatures made by this emulator with the same `DataPath`. A signature that is intact but
+has a foreign certificate, for example one from the real MSign, is reported as not valid with a message that says so.
+If anything was added to a PDF after the last signature, all its signatures are reported as not valid.
+Revocation is not checked.
+
 ## Settings
 
 Set them in `appsettings.json`, or as environment variables such as `Emulator__Port`.
@@ -90,6 +99,9 @@ Set them in `appsettings.json`, or as environment variables such as `Emulator__P
 | `Emulator:Systems` | empty | More client systems, each with a `Name` and a `CertificateSerial` |
 | `Emulator:Persons` | two people | Test signers, each with a `Name` and an `Idnp` |
 | `Emulator:MobilePin` | `1234` | PIN that the emulated phone accepts |
+| `Emulator:PdfProfile` | `Mobile` | `Mobile`: `adbe.pkcs7.detached` with an embedded revocation list. `PadesT`: PAdES baseline T. |
+| `Emulator:RevokedCertificates` | `0` | Fictional entries in the revocation list, about 37 bytes each. With `70000`, every PDF signature in the `Mobile` profile adds about 5 MB to the file. |
+| `Emulator:SigningTimeOffsetMinutes` | `0` | Shift of the claimed signing time, to imitate a signer with a wrong clock. The timestamp stays correct. |
 | `Emulator:RequestLifetimeMinutes` | `60` | Time until a pending request expires. The value in MSign is not documented. |
 
 The emulator does not check who issued a client certificate, only that its serial number is registered.
@@ -101,6 +113,11 @@ The public documentation is silent or contradictory in places. The emulator then
 
 - **Hash length.** The API reference allows only SHA-1, while the README of the official client also lists SHA-256.
   The emulator accepts 20, 32, 48 and 64 bytes and logs a warning for SHA-1.
+- **XML of a hash signature.** MSign does not publish a sample. The emulator puts the hash into the `DigestValue` of
+  a reference to the document, and the name of the content, if there is one, into its `URI`. Do not depend on the exact XML.
+- **PDF format.** The specification for signature providers requires PAdES-T, while mobile signatures can also have
+  the older `adbe.pkcs7.detached` format. That is why there are two profiles.
+- **Unreadable PDF.** A damaged or encrypted file is refused by `PostSignRequest` with `InvalidParameter`.
 - **Missing elements.** A required element that is absent from the XML gives a generic `DeserializationFailed` fault,
   while an empty or invalid one gives `InvalidParameter`. What MSign does in the first case is not documented.
 - **Expired requests.** The documentation describes the return to the application only for `Success` and `Failure`,

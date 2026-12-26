@@ -1,5 +1,6 @@
 using MSignEmulator.Contracts;
 using MSignEmulator.Data;
+using MSignEmulator.Signing;
 
 namespace MSignEmulator;
 
@@ -50,6 +51,11 @@ public sealed record Texts
     public required string BadReturnUrl { get; init; }
     public required string BadReturnUrlHint { get; init; }
 
+    public required string Valid { get; init; }
+    public required string Invalid { get; init; }
+    public required string Untrusted { get; init; }
+    public required string Unsigned { get; init; }
+
     public static IReadOnlyList<Texts> All => [Ro, Ru, En];
 
     public static string? Supported(string? language) =>
@@ -66,6 +72,13 @@ public sealed record Texts
         { Status: SignStatus.Failure } => Cancelled,
         _ => null,
     };
+
+    /// <summary>One message for all signatures of a document; the worst one decides.</summary>
+    public string Verification(IReadOnlyCollection<VerifiedSignature> signatures) =>
+        signatures.Count == 0 ? Unsigned
+        : signatures.Any(s => s.Validity == Validity.Invalid) ? Invalid
+        : signatures.Any(s => s.Validity == Validity.Untrusted) ? Untrusted
+        : Valid;
 
     private static readonly Texts Ro = new()
     {
@@ -112,6 +125,10 @@ public sealed record Texts
         NotFoundHint = "Verificați RequestID primit de la PostSignRequest.",
         BadReturnUrl = "Parametrul ReturnUrl lipsește sau este greșit",
         BadReturnUrlHint = "Transmiteți o adresă absolută care începe cu https:// sau http://.",
+        Valid = "Semnătura este validă",
+        Invalid = "Semnătura nu este validă",
+        Untrusted = "Certificatul semnatarului nu a fost emis de acest emulator",
+        Unsigned = "Documentul nu conține semnături",
     };
 
     private static readonly Texts Ru = new()
@@ -159,6 +176,10 @@ public sealed record Texts
         NotFoundHint = "Проверьте RequestID, полученный от PostSignRequest.",
         BadReturnUrl = "Параметр ReturnUrl не передан или неверен",
         BadReturnUrlHint = "Передайте полный адрес, который начинается с https:// или http://.",
+        Valid = "Подпись действительна",
+        Invalid = "Подпись недействительна",
+        Untrusted = "Сертификат подписанта выдан не этим эмулятором",
+        Unsigned = "В документе нет подписей",
     };
 
     private static readonly Texts En = new()
@@ -206,5 +227,9 @@ public sealed record Texts
         NotFoundHint = "Check the RequestID received from PostSignRequest.",
         BadReturnUrl = "The ReturnUrl parameter is missing or invalid",
         BadReturnUrlHint = "Provide an absolute address that starts with https:// or http://.",
+        Valid = "The signature is valid",
+        Invalid = "The signature is not valid",
+        Untrusted = "The signer's certificate was not issued by this emulator",
+        Unsigned = "The document has no signatures",
     };
 }

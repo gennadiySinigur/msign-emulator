@@ -32,6 +32,18 @@ public sealed class EmulatorOptions
     /// <summary>PIN that the emulated phone accepts.</summary>
     public string MobilePin { get; set; } = "1234";
 
+    /// <summary>Format of PDF signatures.</summary>
+    public PdfProfile PdfProfile { get; set; } = PdfProfile.Mobile;
+
+    /// <summary>
+    /// Fictional entries in the certificate revocation list, about 37 bytes each. The Mobile profile embeds the list,
+    /// so this makes signed files as large as real ones, where the list can take megabytes.
+    /// </summary>
+    public int RevokedCertificates { get; set; }
+
+    /// <summary>Added to the time that a signature claims, to imitate signers with a wrong clock or time zone.</summary>
+    public int SigningTimeOffsetMinutes { get; set; }
+
     /// <summary>How long a request waits for the signer. MSign does not document its value.</summary>
     public int RequestLifetimeMinutes { get; set; } = 60;
 }
