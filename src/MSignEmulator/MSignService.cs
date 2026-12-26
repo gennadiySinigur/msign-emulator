@@ -6,12 +6,19 @@ namespace MSignEmulator;
 
 [ServiceBehavior(Name = "MSign", Namespace = Xml.Namespace)]
 public sealed class MSignService(
-    IHttpContextAccessor http, ClientSystems systems, SignRequestStore store, ILogger<MSignService> logger) : IMSign
+    IHttpContextAccessor http, ClientSystems systems, SignRequestStore store,
+    XadesSignatures xades, PdfSignatures pdf, ILogger<MSignService> logger) : IMSign
 {
     public async Task<string> PostSignRequest(SignRequest request)
     {
         var system = Authenticate("Unknown service consumer");
         RequestValidator.Validate(request);
+        if (request.ContentType == ContentType.Pdf)
+        {
+            foreach (var content in request.Contents!)
+                if (!await pdf.CanSignAsync(content.Content!))
+                    throw MSignFault.InvalidParameter("Content must be a readable PDF file without encryption");
+        }
 
         if (request.ContentType == ContentType.Hash && request.Contents!.Any(c => c.Content!.Length == 20))
             logger.LogWarning("{System} sent a SHA-1 hash. The MSign provider specification no longer accepts SHA-1.", system.Name);
@@ -40,21 +47,36 @@ public sealed class MSignService(
         };
     }
 
-    public VerificationResponse VerifySignatures(VerificationRequest request)
+    public async Task<VerificationResponse> VerifySignatures(VerificationRequest request)
     {
         Authenticate("Unknown service consumer");
         RequestValidator.Validate(request);
 
-        // Until real verification exists, nothing may be reported as valid.
-        return new VerificationResponse
+        var texts = Texts.For(RequestValidator.Language(request.Language));
+        var results = new List<VerificationResult>();
+        foreach (var content in request.Contents!)
         {
-            Results = [.. request.Contents!.Select(c => new VerificationResult
+            var signatures = request.SignedContentType == ContentType.Pdf
+                ? await pdf.VerifyAsync(content.Signature!)
+                : xades.Verify(content.Signature!, content.Content!);
+            results.Add(new VerificationResult
             {
-                CorrelationID = c.CorrelationID,
-                SignaturesValid = false,
-                Message = "msign-emulator cannot verify signatures yet",
-            })],
-        };
+                CorrelationID = content.CorrelationID,
+                SignaturesValid = signatures.Count > 0 && signatures.All(s => s.Validity == Validity.Valid),
+                Message = texts.Verification(signatures),
+                Certificates = signatures.All(s => s.Certificate is null) ? null :
+                [
+                    .. signatures.Where(s => s.Certificate is not null).Select(s => new VerificationCertificate
+                    {
+                        Certificate = s.Certificate!.RawData,
+                        SignatureValid = s.Validity == Validity.Valid,
+                        SignedAt = s.SignedAt?.UtcDateTime,
+                        Subject = s.Certificate.Subject,
+                    }),
+                ],
+            });
+        }
+        return new VerificationResponse { Results = [.. results] };
     }
 
     private ClientSystem Authenticate(string unknownMessage)

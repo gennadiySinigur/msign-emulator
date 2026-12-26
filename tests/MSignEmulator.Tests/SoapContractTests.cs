@@ -9,7 +9,7 @@ namespace MSignEmulator.Tests;
 
 public sealed class SoapContractTests(EmulatorFixture emulator)
 {
-    private static readonly byte[] Pdf = "%PDF-1.7\n%%EOF"u8.ToArray();
+    private static readonly byte[] Pdf = TestPdf.Create();
 
     [Fact]
     public async Task Posted_request_is_pending()
@@ -52,11 +52,9 @@ public sealed class SoapContractTests(EmulatorFixture emulator)
     [Fact]
     public async Task File_of_15_megabytes_is_accepted()
     {
-        var pdf = new byte[15 * 1024 * 1024];
-        Pdf.CopyTo(pdf, 0);
         var request = HashRequest();
         request.ContentType = ContentType.Pdf;
-        request.Contents[0].Content = pdf;
+        request.Contents[0].Content = TestPdf.Create(15 * 1024 * 1024 - 1024);
 
         Assert.NotEmpty(await emulator.CreateClient().PostSignRequestAsync(request));
     }
@@ -83,6 +81,10 @@ public sealed class SoapContractTests(EmulatorFixture emulator)
         { "Content is required", r => r.Contents[0].Content = null },
         { "Content must be a hash of 20, 32, 48 or 64 bytes", r => r.Contents[0].Content = new byte[21] },
         { "Content must be a PDF file", r => r.ContentType = ContentType.Pdf },
+        {
+            "Content must be a readable PDF file without encryption",
+            r => { r.ContentType = ContentType.Pdf; r.Contents[0].Content = "%PDF-1.7\n%%EOF"u8.ToArray(); }
+        },
         { "CorrelationID must be unique within a request", r => r.Contents = [r.Contents[0], r.Contents[0]] },
         { "ExpectedSigner.ID must contain 13 digits", r => r.ExpectedSigner = new ExpectedSigner { ID = "123" } },
     };
@@ -154,18 +156,23 @@ public sealed class SoapContractTests(EmulatorFixture emulator)
     }
 
     [Fact]
-    public async Task Signature_is_never_reported_as_valid_yet()
+    public async Task Unsigned_and_unreadable_documents_are_reported_as_not_valid()
     {
         var response = await emulator.CreateClient().VerifySignaturesAsync(new VerificationRequest
         {
             SignedContentType = ContentType.Pdf,
             Language = "en",
-            Contents = [new VerificationContent { CorrelationID = "a", Signature = Pdf }],
+            Contents =
+            [
+                new VerificationContent { CorrelationID = "unsigned", Signature = Pdf },
+                new VerificationContent { CorrelationID = "garbage", Signature = [1, 2, 3] },
+            ],
         });
 
-        var result = Assert.Single(response.Results);
-        Assert.Equal("a", result.CorrelationID);
-        Assert.False(result.SignaturesValid);
+        Assert.Equal(["unsigned", "garbage"], response.Results.Select(r => r.CorrelationID));
+        Assert.All(response.Results, r => Assert.False(r.SignaturesValid));
+        Assert.Equal(
+            ["The document has no signatures", "The signature is not valid"], response.Results.Select(r => r.Message));
     }
 
     [Fact]

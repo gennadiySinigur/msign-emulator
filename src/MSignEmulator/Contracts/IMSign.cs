@@ -16,7 +16,7 @@ public interface IMSign
     Task<SignResponse> GetSignResponse(string requestID, string? language);
 
     [OperationContract]
-    VerificationResponse VerifySignatures(VerificationRequest request);
+    Task<VerificationResponse> VerifySignatures(VerificationRequest request);
 }
 
 internal static class Xml
